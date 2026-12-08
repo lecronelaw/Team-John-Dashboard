@@ -47,7 +47,7 @@
 
         .container {
             width: 100%;
-            height: calc(100% - 60px);
+            height: 100%;
             padding: 12px 30px 12px 30px;
             display: flex;
             flex-direction: column;
@@ -75,6 +75,7 @@
         .dashboard-grid {
             display: grid;
             grid-template-columns: 1fr 1fr;
+            grid-template-rows: minmax(0, 1fr);
             gap: 20px;
             flex: 1;
             overflow: hidden;
@@ -126,6 +127,27 @@
             transform: scale(1.05);
         }
 
+        .right-column {
+            display: flex;
+            flex-direction: column;
+            gap: 20px;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        .right-column > .section {
+            flex: 1 1 auto;
+        }
+
+        /* When reports spill over, Demands shrinks to its content and the overflow box takes the rest */
+        .right-column.has-cont > #demands-section {
+            flex: 0 1 auto;
+        }
+
+        .right-column.has-cont > #reports-cont-section {
+            flex: 1 1 0;
+        }
+
         .items-container {
             flex: 1;
             overflow: hidden;
@@ -149,6 +171,7 @@
             transition: all 0.3s ease;
             border: 2px solid transparent;
             min-height: 0;
+            flex-shrink: 0;
         }
 
         .item:hover {
@@ -297,66 +320,6 @@
             z-index: 100;
         }
 
-        .ticker-container {
-            position: absolute;
-            bottom: 0;
-            left: 0;
-            width: 100%;
-            height: 60px;
-            background: rgba(0, 0, 0, 0.9);
-            border-top: 4px solid #ff0033;
-            overflow: hidden;
-            display: flex;
-            align-items: center;
-            z-index: 10;
-        }
-
-        .ticker-label {
-            background: #ff0033;
-            color: white;
-            padding: 0 30px;
-            height: 100%;
-            display: flex;
-            align-items: center;
-            font-size: 24px;
-            font-weight: bold;
-            flex-shrink: 0;
-        }
-
-        .ticker-content {
-            flex: 1;
-            overflow: hidden;
-            display: flex;
-            align-items: center;
-        }
-
-        .ticker-track {
-            display: flex;
-            align-items: center;
-            white-space: nowrap;
-            animation: scroll 60s linear infinite;
-        }
-
-        .ticker-item {
-            display: inline-flex;
-            align-items: center;
-            font-size: 24px;
-            color: white;
-        }
-
-        .weather-item {
-            display: inline-flex;
-            align-items: center;
-            margin-right: 100px;
-            font-size: 26px;
-            color: white;
-        }
-
-        @keyframes scroll {
-            0% { transform: translateX(0); }
-            100% { transform: translateX(-50%); }
-        }
-
         .modal {
             display: none;
             position: fixed;
@@ -483,22 +446,25 @@
                     </div>
                 </div>
 
-                <div class="section">
-                    <div class="section-header">
-                        <div class="section-title">📋 Demands</div>
-                        <button class="add-btn" onclick="openModal('demand')">+ Add</button>
+                <div class="right-column" id="right-column">
+                    <div class="section" id="demands-section">
+                        <div class="section-header">
+                            <div class="section-title">📋 Demands</div>
+                            <button class="add-btn" onclick="openModal('demand')">+ Add</button>
+                        </div>
+                        <div class="items-container" id="demands-container">
+                            <div class="empty-state">No demands yet. Click "+ Add" to create one.</div>
+                        </div>
                     </div>
-                    <div class="items-container" id="demands-container">
-                        <div class="empty-state">No demands yet. Click "+ Add" to create one.</div>
+
+                    <!-- Only shown when the Reports column is full; extra reports continue here -->
+                    <div class="section" id="reports-cont-section" style="display: none;">
+                        <div class="section-header">
+                            <div class="section-title">📊 Reports (continued)</div>
+                        </div>
+                        <div class="items-container" id="reports-cont-container"></div>
                     </div>
                 </div>
-            </div>
-        </div>
-
-        <div class="ticker-container">
-            <div class="ticker-label">ESPN</div>
-            <div class="ticker-content">
-                <div class="ticker-track" id="ticker"></div>
             </div>
         </div>
     </div>
@@ -551,70 +517,82 @@
         let demands = {};
         let currentType = '';
 
-        function adjustScaling() {
-            const maxItems = Math.max(Object.keys(reports).length, Object.keys(demands).length);
-            const root = document.documentElement;
+        // [max items for this tier, name, details, date, padding, margin] (all px)
+        // The first tier is picked from the item count (same sizes as before); if everything
+        // still doesn't fit (even with reports spilling into the right column), it steps down.
+        const SCALE_TIERS = [
+            [3,  28, 18, 26, 10, 8],
+            [5,  25, 17, 23, 9, 7],
+            [7,  22, 15, 20, 8, 6],
+            [9,  20, 14, 18, 7, 5],
+            [11, 18, 13, 16, 6, 4],
+            [13, 17, 12, 15, 6, 4],
+            [15, 16, 12, 14, 5, 3],
+            [18, 15, 11, 13, 5, 3],
+            [22, 14, 10, 12, 4, 2],
+            [26, 13, 10, 11, 4, 2],
+            [32, 12, 9,  10, 3, 2],
+            [Infinity, 11, 9, 10, 3, 1]
+        ];
 
-            if (maxItems <= 3) {
-                root.style.setProperty('--item-name-size', '28px');
-                root.style.setProperty('--item-details-size', '18px');
-                root.style.setProperty('--item-date-size', '26px');
-                root.style.setProperty('--item-padding', '10px');
-                root.style.setProperty('--item-margin', '8px');
-            } else if (maxItems <= 5) {
-                root.style.setProperty('--item-name-size', '25px');
-                root.style.setProperty('--item-details-size', '17px');
-                root.style.setProperty('--item-date-size', '23px');
-                root.style.setProperty('--item-padding', '9px');
-                root.style.setProperty('--item-margin', '7px');
-            } else if (maxItems <= 7) {
-                root.style.setProperty('--item-name-size', '22px');
-                root.style.setProperty('--item-details-size', '15px');
-                root.style.setProperty('--item-date-size', '20px');
-                root.style.setProperty('--item-padding', '8px');
-                root.style.setProperty('--item-margin', '6px');
-            } else if (maxItems <= 9) {
-                root.style.setProperty('--item-name-size', '20px');
-                root.style.setProperty('--item-details-size', '14px');
-                root.style.setProperty('--item-date-size', '18px');
-                root.style.setProperty('--item-padding', '7px');
-                root.style.setProperty('--item-margin', '5px');
-            } else if (maxItems <= 11) {
-                root.style.setProperty('--item-name-size', '18px');
-                root.style.setProperty('--item-details-size', '13px');
-                root.style.setProperty('--item-date-size', '16px');
-                root.style.setProperty('--item-padding', '6px');
-                root.style.setProperty('--item-margin', '4px');
-            } else if (maxItems <= 13) {
-                root.style.setProperty('--item-name-size', '17px');
-                root.style.setProperty('--item-details-size', '12px');
-                root.style.setProperty('--item-date-size', '15px');
-                root.style.setProperty('--item-padding', '6px');
-                root.style.setProperty('--item-margin', '4px');
-            } else if (maxItems <= 15) {
-                root.style.setProperty('--item-name-size', '16px');
-                root.style.setProperty('--item-details-size', '12px');
-                root.style.setProperty('--item-date-size', '14px');
-                root.style.setProperty('--item-padding', '5px');
-                root.style.setProperty('--item-margin', '3px');
-            } else if (maxItems <= 18) {
-                root.style.setProperty('--item-name-size', '15px');
-                root.style.setProperty('--item-details-size', '11px');
-                root.style.setProperty('--item-date-size', '13px');
-                root.style.setProperty('--item-padding', '5px');
-                root.style.setProperty('--item-margin', '3px');
-            } else if (maxItems <= 22) {
-                root.style.setProperty('--item-name-size', '14px');
-                root.style.setProperty('--item-details-size', '10px');
-                root.style.setProperty('--item-date-size', '12px');
-                root.style.setProperty('--item-padding', '4px');
-                root.style.setProperty('--item-margin', '2px');
-            } else {
-                root.style.setProperty('--item-name-size', '13px');
-                root.style.setProperty('--item-details-size', '10px');
-                root.style.setProperty('--item-date-size', '11px');
-                root.style.setProperty('--item-padding', '4px');
-                root.style.setProperty('--item-margin', '2px');
+        let reportsHtml = [];
+        let demandsHtml = [];
+
+        function applyTier(t) {
+            const root = document.documentElement;
+            root.style.setProperty('--item-name-size', t[1] + 'px');
+            root.style.setProperty('--item-details-size', t[2] + 'px');
+            root.style.setProperty('--item-date-size', t[3] + 'px');
+            root.style.setProperty('--item-padding', t[4] + 'px');
+            root.style.setProperty('--item-margin', t[5] + 'px');
+        }
+
+        function overflows(el) {
+            return el.scrollHeight > el.clientHeight + 1;
+        }
+
+        // Puts the items in the DOM at the current text size. Returns true if everything fits.
+        function placeItems() {
+            const repEl = document.getElementById('reports-container');
+            const contEl = document.getElementById('reports-cont-container');
+            const demEl = document.getElementById('demands-container');
+            const contSection = document.getElementById('reports-cont-section');
+            const rightCol = document.getElementById('right-column');
+
+            demEl.innerHTML = demandsHtml.length
+                ? demandsHtml.join('')
+                : '<div class="empty-state">No demands yet. Click "+ Add" to create one.</div>';
+
+            contEl.innerHTML = '';
+            contSection.style.display = 'none';
+            rightCol.classList.remove('has-cont');
+
+            if (reportsHtml.length === 0) {
+                repEl.innerHTML = '<div class="empty-state">No reports yet. Click "+ Add" to create one.</div>';
+                return !overflows(demEl);
+            }
+
+            repEl.innerHTML = reportsHtml.join('');
+
+            // Reports column full? Spill the extras into the box under Demands.
+            if (overflows(repEl)) {
+                contSection.style.display = 'flex';
+                rightCol.classList.add('has-cont');
+                while (repEl.children.length > 1 && overflows(repEl)) {
+                    contEl.insertBefore(repEl.lastElementChild, contEl.firstChild);
+                }
+                if (overflows(contEl)) return false;
+            }
+
+            return !overflows(demEl);
+        }
+
+        function adjustScaling() {
+            const maxItems = Math.max(reportsHtml.length, demandsHtml.length);
+            const start = SCALE_TIERS.findIndex(t => maxItems <= t[0]);
+            for (let i = start; i < SCALE_TIERS.length; i++) {
+                applyTier(SCALE_TIERS[i]);
+                if (placeItems()) return;
             }
         }
 
@@ -706,23 +684,17 @@
         });
 
         function renderItems() {
-            renderList('reports', reports);
-            renderList('demands', demands);
+            reportsHtml = buildItems('reports', reports);
+            demandsHtml = buildItems('demands', demands);
+            adjustScaling();
         }
 
-        function renderList(type, itemsObj) {
-            const container = document.getElementById(`${type}-container`);
+        // Returns an array of item HTML strings, sorted by due date
+        function buildItems(type, itemsObj) {
             const items = Object.entries(itemsObj || {}).map(([key, item]) => ({ ...item, key }));
-            
-            if (items.length === 0) {
-                container.innerHTML = `<div class="empty-state">No ${type} yet. Click "+ Add" to create one.</div>`;
-                adjustScaling();
-                return;
-            }
-
             items.sort((a, b) => new Date(a.date) - new Date(b.date));
 
-            container.innerHTML = items.map((item) => {
+            return items.map((item) => {
                 const status = getStatus(item.date);
                 const dateInfo = formatDate(item.date, item.time);
                 const dateText = dateInfo.date + (dateInfo.time ? ` ⏰ ${formatTime(dateInfo.time)}` : '');
@@ -737,12 +709,10 @@
                         <button class="delete-btn" data-type="${type}" data-key="${item.key}">✕</button>
                     </div>
                 `;
-            }).join('');
-            
-            adjustScaling();
+            });
         }
 
-        ['reports-container', 'demands-container'].forEach(containerId => {
+        ['reports-container', 'reports-cont-container', 'demands-container'].forEach(containerId => {
             document.getElementById(containerId).addEventListener('click', (e) => {
                 if (e.target.classList.contains('edit-btn')) {
                     const btn = e.target;
@@ -763,7 +733,7 @@
                     document.getElementById('item-name').value = itemData.name || '';
                     document.getElementById('item-details').value = itemData.details || '';
                     document.getElementById('item-date').value = itemData.date || '';
-                    if (type === 'demand' && itemData.time) {
+                    if (type === 'demands' && itemData.time) {
                         document.getElementById('item-time').value = itemData.time || '';
                     }
                     
@@ -785,7 +755,6 @@
                     }
                     if (confirm('Are you sure you want to delete this item?')) {
                         if (itemElement) itemElement.remove();
-                        adjustScaling();
 
                         const ref = type === 'reports' ? reportsRef.child(key) : demandsRef.child(key);
                         console.log(`Attempting delete at path: ${ref.toString()}`);
@@ -842,86 +811,6 @@
             if (e.key === 'Escape') closeModal();
         });
 
-        async function fetchSportsScores() {
-            try {
-                const sports = [
-                    { name: 'NFL', path: 'football/nfl' }
-                ];
-                
-                let allGames = [];
-
-                for (let daysAgo = 0; daysAgo < 14; daysAgo++) {
-                    const date = new Date();
-                    date.setDate(date.getDate() - daysAgo);
-                    const dateStr = date.toISOString().split('T')[0].replace(/-/g, '');
-
-                    for (const sport of sports) {
-                        try {
-                            // Try preseason first, fall back to regular season
-                            let response = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${sport.path}/scoreboard?dates=${dateStr}&seasontype=1`);
-                            let data = await response.json();
-                            if (!data.events || data.events.length === 0) {
-                                response = await fetch(`https://site.api.espn.com/apis/site/v2/sports/${sport.path}/scoreboard?dates=${dateStr}&seasontype=2`);
-                                data = await response.json();
-                            }
-                            if (!response.ok) continue;
-                            
-                            if (data.events && data.events.length > 0) {
-                                data.events.forEach(event => {
-                                    const competition = event.competitions[0];
-                                    const statusType = competition.status.type.state;
-
-                                    if (statusType === 'pre') return;
-
-                                    const homeTeam = competition.competitors.find(t => t.homeAway === 'home');
-                                    const awayTeam = competition.competitors.find(t => t.homeAway === 'away');
-                                    
-                                    allGames.push({
-                                        sport: sport.name,
-                                        awayTeam: awayTeam.team.abbreviation,
-                                        awayScore: awayTeam.score,
-                                        homeTeam: homeTeam.team.abbreviation,
-                                        homeScore: homeTeam.score,
-                                        status: competition.status.type.shortDetail
-                                    });
-                                });
-                            }
-                        } catch (err) {
-                            console.log(`Error fetching ${sport.name} for ${dateStr}:`, err);
-                        }
-                    }
-                }
-
-                if (allGames.length === 0) {
-                    const track = document.getElementById('ticker');
-                    const msg = '<div class="ticker-item"><span style="color: #aaa;">No final scores available at this time — check back later.</span></div>';
-                    if (track) track.innerHTML = msg + msg;
-                    return;
-                }
-
-                const tickerItems = allGames.map(game => `
-                    <div class="ticker-item">
-                        <span style="color: #ff6b35; font-weight: bold; margin-right: 10px;">${game.sport}</span>
-                        <span style="font-weight: 600;">${game.awayTeam}</span>
-                        <span style="color: #ffd700; font-weight: bold; margin: 0 8px;">${game.awayScore}</span>
-                        <span>-</span>
-                        <span style="color: #ffd700; font-weight: bold; margin: 0 8px;">${game.homeScore}</span>
-                        <span style="font-weight: 600;">${game.homeTeam}</span>
-                        <span style="color: #888; margin-left: 10px; font-size: 20px;">${game.status}</span>
-                        <span style="color: #666; margin: 0 40px;">|</span>
-                    </div>
-                `).join('');
-
-                const track = document.getElementById('ticker');
-                if (track) track.innerHTML = tickerItems + tickerItems;
-            } catch (error) {
-                console.error('Error fetching sports scores:', error);
-                const track = document.getElementById('ticker');
-                const msg = '<div class="ticker-item"><span style="color: #aaa;">Scores unavailable — ESPN API could not be reached.</span></div>';
-                if (track) track.innerHTML = msg + msg;
-            }
-        }
-
         function resizeDashboard() {
             const dashboard = document.getElementById('dashboard');
             const scale = Math.min(
@@ -937,8 +826,6 @@
             window.addEventListener('resize', resizeDashboard);
             updateClock();
             setInterval(updateClock, 60000);
-            fetchSportsScores();
-            setInterval(fetchSportsScores, 300000);
         });
     </script>
 </body>
