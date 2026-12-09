@@ -139,15 +139,6 @@
             flex: 1 1 auto;
         }
 
-        /* When reports spill over, Demands shrinks to its content and the overflow box takes the rest */
-        .right-column.has-cont > #demands-section {
-            flex: 0 1 auto;
-        }
-
-        .right-column.has-cont > #reports-cont-section {
-            flex: 1 1 0;
-        }
-
         .items-container {
             flex: 1;
             overflow: hidden;
@@ -343,6 +334,8 @@
             border-radius: 20px;
             padding: 40px;
             width: 760px;
+            max-height: 95vh;
+            overflow-y: auto;
             box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
             border: 3px solid rgba(96, 124, 138, 0.5);
         }
@@ -457,12 +450,14 @@
                         </div>
                     </div>
 
-                    <!-- Only shown when the Reports column is full; extra reports continue here -->
-                    <div class="section" id="reports-cont-section" style="display: none;">
+                    <div class="section" id="otherreports-section">
                         <div class="section-header">
-                            <div class="section-title">📊 Reports (continued)</div>
+                            <div class="section-title">📁 Other Reports</div>
+                            <button class="add-btn" onclick="openModal('other')">+ Add</button>
                         </div>
-                        <div class="items-container" id="reports-cont-container"></div>
+                        <div class="items-container" id="otherreports-container">
+                            <div class="empty-state">No other reports yet. Click "+ Add" to create one.</div>
+                        </div>
                     </div>
                 </div>
             </div>
@@ -489,6 +484,13 @@
                     <label for="item-time">Due Time</label>
                     <input type="time" id="item-time">
                 </div>
+                <div class="form-group" id="section-field" style="display: none;">
+                    <label for="item-section">Section</label>
+                    <select id="item-section" style="width:100%;padding:16px;font-size:26px;border:2px solid rgba(96,124,138,0.5);border-radius:10px;background:rgba(96,124,138,0.25);color:white;font-family:inherit;">
+                        <option value="reports">Reports</option>
+                        <option value="otherreports">Other Reports</option>
+                    </select>
+                </div>
                 <div class="modal-buttons">
                     <button type="submit" class="modal-btn save">Save</button>
                     <button type="button" class="modal-btn cancel" onclick="closeModal()">Cancel</button>
@@ -512,14 +514,32 @@
         const db = firebase.database();
         const reportsRef = db.ref('reports');
         const demandsRef = db.ref('demands');
+        const otherReportsRef = db.ref('otherreports');
 
         let reports = {};
         let demands = {};
+        let otherReports = {};
         let currentType = '';
 
+        // Section keys match their Firebase paths and their "<key>-container" element ids
+        const SECTIONS = {
+            reports:      { ref: reportsRef,      label: 'Report',       plural: 'reports',       hasTime: false, movable: true  },
+            demands:      { ref: demandsRef,      label: 'Demand',       plural: 'demands',       hasTime: true,  movable: false },
+            otherreports: { ref: otherReportsRef, label: 'Other Report', plural: 'other reports', hasTime: false, movable: true  }
+        };
+
+        // Accepts 'report'/'reports', 'demand'/'demands', 'other'/'otherreports'
+        function normType(t) {
+            return { report: 'reports', demand: 'demands', other: 'otherreports' }[t] || t;
+        }
+
+        function getItems(t) {
+            return t === 'reports' ? reports : t === 'demands' ? demands : otherReports;
+        }
+
         // [max items for this tier, name, details, date, padding, margin] (all px)
-        // The first tier is picked from the item count (same sizes as before); if everything
-        // still doesn't fit (even with reports spilling into the right column), it steps down.
+        // The starting tier is picked from the item count (same sizes as before); if any of the
+        // three lists still doesn't fit, it steps down a size until they all do.
         const SCALE_TIERS = [
             [3,  28, 18, 26, 10, 8],
             [5,  25, 17, 23, 9, 7],
@@ -535,8 +555,7 @@
             [Infinity, 11, 9, 10, 3, 1]
         ];
 
-        let reportsHtml = [];
-        let demandsHtml = [];
+        let itemHtml = { reports: [], demands: [], otherreports: [] };
 
         function applyTier(t) {
             const root = document.documentElement;
@@ -551,44 +570,26 @@
             return el.scrollHeight > el.clientHeight + 1;
         }
 
-        // Puts the items in the DOM at the current text size. Returns true if everything fits.
+        // Puts every list in the DOM at the current text size. Returns true if all of them fit.
         function placeItems() {
-            const repEl = document.getElementById('reports-container');
-            const contEl = document.getElementById('reports-cont-container');
-            const demEl = document.getElementById('demands-container');
-            const contSection = document.getElementById('reports-cont-section');
-            const rightCol = document.getElementById('right-column');
-
-            demEl.innerHTML = demandsHtml.length
-                ? demandsHtml.join('')
-                : '<div class="empty-state">No demands yet. Click "+ Add" to create one.</div>';
-
-            contEl.innerHTML = '';
-            contSection.style.display = 'none';
-            rightCol.classList.remove('has-cont');
-
-            if (reportsHtml.length === 0) {
-                repEl.innerHTML = '<div class="empty-state">No reports yet. Click "+ Add" to create one.</div>';
-                return !overflows(demEl);
-            }
-
-            repEl.innerHTML = reportsHtml.join('');
-
-            // Reports column full? Spill the extras into the box under Demands.
-            if (overflows(repEl)) {
-                contSection.style.display = 'flex';
-                rightCol.classList.add('has-cont');
-                while (repEl.children.length > 1 && overflows(repEl)) {
-                    contEl.insertBefore(repEl.lastElementChild, contEl.firstChild);
-                }
-                if (overflows(contEl)) return false;
-            }
-
-            return !overflows(demEl);
+            let allFit = true;
+            Object.keys(SECTIONS).forEach(type => {
+                const el = document.getElementById(`${type}-container`);
+                const html = itemHtml[type];
+                el.innerHTML = html.length
+                    ? html.join('')
+                    : `<div class="empty-state">No ${SECTIONS[type].plural} yet. Click "+ Add" to create one.</div>`;
+                if (overflows(el)) allFit = false;
+            });
+            return allFit;
         }
 
         function adjustScaling() {
-            const maxItems = Math.max(reportsHtml.length, demandsHtml.length);
+            // The right column holds two lists (Demands + Other Reports), so count both plus one for the extra header
+            const maxItems = Math.max(
+                itemHtml.reports.length,
+                itemHtml.demands.length + itemHtml.otherreports.length + 1
+            );
             const start = SCALE_TIERS.findIndex(t => maxItems <= t[0]);
             for (let i = start; i < SCALE_TIERS.length; i++) {
                 applyTier(SCALE_TIERS[i]);
@@ -610,11 +611,14 @@
         }
 
         function openModal(type, isEdit = false) {
-            currentType = type;
-            const isReport = type === 'report' || type === 'reports';
-            document.getElementById('modal-title').textContent = `${isEdit ? 'Edit' : 'Add'} ${isReport ? 'Report' : 'Demand'}`;
-            const timeField = document.getElementById('time-field');
-            timeField.style.display = !isReport ? 'block' : 'none';
+            const t = normType(type);
+            const cfg = SECTIONS[t];
+            currentType = t;
+            document.getElementById('modal-title').textContent = `${isEdit ? 'Edit' : 'Add'} ${cfg.label}`;
+            document.getElementById('time-field').style.display = cfg.hasTime ? 'block' : 'none';
+            // "Section" dropdown (move between Reports and Other Reports) only appears when editing
+            document.getElementById('section-field').style.display = (isEdit && cfg.movable) ? 'block' : 'none';
+            if (cfg.movable) document.getElementById('item-section').value = t;
 
             document.getElementById('modal').classList.add('active');
             document.getElementById('item-name').focus();
@@ -683,9 +687,15 @@
             renderItems();
         });
 
+        otherReportsRef.on('value', (snapshot) => {
+            otherReports = snapshot.val() || {};
+            renderItems();
+        });
+
         function renderItems() {
-            reportsHtml = buildItems('reports', reports);
-            demandsHtml = buildItems('demands', demands);
+            itemHtml.reports = buildItems('reports', reports);
+            itemHtml.demands = buildItems('demands', demands);
+            itemHtml.otherreports = buildItems('otherreports', otherReports);
             adjustScaling();
         }
 
@@ -712,7 +722,7 @@
             });
         }
 
-        ['reports-container', 'reports-cont-container', 'demands-container'].forEach(containerId => {
+        ['reports-container', 'demands-container', 'otherreports-container'].forEach(containerId => {
             document.getElementById(containerId).addEventListener('click', (e) => {
                 if (e.target.classList.contains('edit-btn')) {
                     const btn = e.target;
@@ -724,7 +734,7 @@
                         return;
                     }
                     
-                    const itemData = type === 'reports' ? reports[key] : demands[key];
+                    const itemData = getItems(type)[key];
                     if (!itemData) {
                         alert('Item not found');
                         return;
@@ -733,7 +743,7 @@
                     document.getElementById('item-name').value = itemData.name || '';
                     document.getElementById('item-details').value = itemData.details || '';
                     document.getElementById('item-date').value = itemData.date || '';
-                    if (type === 'demands' && itemData.time) {
+                    if (SECTIONS[type].hasTime && itemData.time) {
                         document.getElementById('item-time').value = itemData.time || '';
                     }
                     
@@ -756,7 +766,7 @@
                     if (confirm('Are you sure you want to delete this item?')) {
                         if (itemElement) itemElement.remove();
 
-                        const ref = type === 'reports' ? reportsRef.child(key) : demandsRef.child(key);
+                        const ref = SECTIONS[type].ref.child(key);
                         console.log(`Attempting delete at path: ${ref.toString()}`);
                         ref.remove().then(() => {
                             console.log('Item deleted successfully in Firebase');
@@ -772,31 +782,45 @@
 
         document.getElementById('item-form').addEventListener('submit', (e) => {
             e.preventDefault();
-            
-            const actualType = window.editingType || currentType;
-            
+
+            const t = normType(window.editingType || currentType);
+            const cfg = SECTIONS[t];
+
             const item = {
                 name: document.getElementById('item-name').value.trim(),
                 details: document.getElementById('item-details').value.trim(),
                 date: document.getElementById('item-date').value,
-                time: actualType === 'demands' || actualType === 'demand' ? document.getElementById('item-time').value : null
+                time: cfg.hasTime ? document.getElementById('item-time').value : null
             };
 
             if (window.editingKey && window.editingType) {
-                const ref = window.editingType === 'reports' ? reportsRef.child(window.editingKey) : demandsRef.child(window.editingKey);
-                console.log(`Updating item in ${window.editingType} with key: ${window.editingKey}`);
-                ref.update(item).then(() => {
-                    console.log('Item updated successfully in Firebase');
-                    window.editingKey = null;
-                    window.editingType = null;
-                }).catch((error) => {
-                    console.error('Update failed:', error);
-                    alert(`Update failed: ${error.message}. Check rules or console.`);
-                });
+                const key = window.editingKey;
+                const newType = cfg.movable ? document.getElementById('item-section').value : t;
+
+                if (newType !== t && SECTIONS[newType]) {
+                    // Move between Reports and Other Reports in a single atomic write
+                    const updates = {};
+                    updates[`${t}/${key}`] = null;
+                    updates[`${newType}/${db.ref(newType).push().key}`] = item;
+                    console.log(`Moving item ${key} from ${t} to ${newType}`);
+                    db.ref().update(updates).then(() => {
+                        console.log('Item moved successfully in Firebase');
+                    }).catch((error) => {
+                        console.error('Move failed:', error);
+                        alert(`Move failed: ${error.message}. Check rules or console.`);
+                    });
+                } else {
+                    console.log(`Updating item in ${t} with key: ${key}`);
+                    cfg.ref.child(key).update(item).then(() => {
+                        console.log('Item updated successfully in Firebase');
+                    }).catch((error) => {
+                        console.error('Update failed:', error);
+                        alert(`Update failed: ${error.message}. Check rules or console.`);
+                    });
+                }
             } else {
-                const ref = currentType === 'report' ? reportsRef : demandsRef;
-                console.log(`Adding item to ${currentType}`);
-                ref.push(item).then(() => {
+                console.log(`Adding item to ${t}`);
+                cfg.ref.push(item).then(() => {
                     console.log('Item added successfully to Firebase');
                 }).catch((error) => {
                     console.error('Add failed:', error);
